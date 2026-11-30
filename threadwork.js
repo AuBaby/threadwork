@@ -1526,10 +1526,13 @@ SHADOW.innerHTML='<style>'+CSS+'</style>'+HTML;
         body.append('items[0][id]',variantId);body.append('items[0][quantity]',qty);
         let uploaded=Promise.resolve(true);
         if(withEmbroidery){
-          const id=generateId(),image=IMAGE_BASE+id+'.jpg';
+          // The picture that started uploading at save is used when the design has not changed since; otherwise a new one is made here.
+          const early=saved&&saved.id&&saved.text===text&&saved.font===state.font&&saved.thread===state.thread&&saved.fabric===state.fabric?saved:null;
+          const id=early?early.id:generateId(),image=IMAGE_BASE+id+'.jpg';
           const han=hanLoad(state.text);if(han)await han;
           clearTimeout(debounce);cancelAnimationFrame(raf);makeGeometry();renderArtwork();
-          uploaded=uploadSnapshot(id);
+          // If the early upload failed, it is sent once more here.
+          uploaded=early?early.up.then(ok=>ok||uploadSnapshot(id)):uploadSnapshot(id);
           body.append('items[0][properties][_image]',image);
           body.append('items[1][id]',embroideryId);body.append('items[1][quantity]',qty);body.append('items[1][parent_id]',variantId);
           // _link carries the design too (?tw_text=&tw_font=&tw_thread=), so opening it from the order shows this exact embroidery on the product page (d, for fulfilment). The product page already rebuilds an embroidery from those three.
@@ -1585,6 +1588,8 @@ SHADOW.innerHTML='<style>'+CSS+'</style>'+HTML;
       const han=hanLoad(state.text);if(han){han.then(saveEmbroidery);return;}
       clearTimeout(debounce);cancelAnimationFrame(raf);makeGeometry();renderArtwork();
       saved={text:state.text.trim(),font:state.font,thread:state.thread,fabric:state.fabric,n,thumb:thumbJpeg()};
+      // The order picture starts uploading now, while the shopper looks at the card, so it is up before they can leave the page (d, 2026-11-30).
+      saved.id=generateId();saved.up=uploadSnapshot(saved.id);
       saving=true;closeModal();saving=false;renderSummary();announce('saved',{letters:n});
     }
     // Closing without saving puts the modal back to what the card shows.
