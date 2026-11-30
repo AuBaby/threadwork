@@ -37,9 +37,10 @@ SHADOW.innerHTML='<style>'+CSS+'</style>'+HTML;
     const FLOW=(()=>{let f=new URLSearchParams(location.search).get('threadwork_flow')||embed.flow||'save';if(f==='ab'){try{f=localStorage.getItem('threadwork-flow');if(f!=='save'&&f!=='direct'){f=Math.random()<.5?'save':'direct';localStorage.setItem('threadwork-flow',f);}}catch(e){f='save';}}f=f==='direct'?'direct':'save';if(f==='save'&&embed.mode==='product'&&!document.getElementById('threadwork-summary'))f='direct';return f;})();
     const announce=(name,detail)=>{try{window.dispatchEvent(new CustomEvent('threadwork:'+name,{detail:Object.assign({flow:FLOW,product:embed.product},detail||{})}));if(Array.isArray(window.dataLayer))window.dataLayer.push(Object.assign({event:'threadwork_'+name,threadwork_flow:FLOW,threadwork_product:embed.product},detail||{}));}catch(e){}};
     const money=n=>'$'+n.toFixed(2);
-    let saved=null,saving=false;const urlRestore={cancelled:false,openWhenReady:false};
+    let saved=null,saving=false,added=null;const urlRestore={cancelled:false,openWhenReady:false};
   const syncQuiet=async()=>{const t=document.querySelector('[data-threadwork-open]');if(!t||!canSell())return;try{const c=await (await fetch('/cart.js',{credentials:'same-origin'})).json();const has=(c.items||[]).some(i=>/(Sawa|Popcorn) Blanket|Little Love Blanket|Cashmere Cloud (Baby Blanket )?Gift Set|Kid Beanie|Adult Beanie/i.test(i.product_title||'')||/Custom Hand Embroidery/i.test(i.product_title||''));if(has)t.dataset.quiet='1';else delete t.dataset.quiet;}catch(e){}};
   document.addEventListener('theme:cart:updated',()=>syncQuiet());
+  document.addEventListener('theme:cart:updated',async()=>{if(!added)return;const was=added;try{const c=await (await fetch('/cart.js',{credentials:'same-origin'})).json();if(added===was&&!(c.items||[]).some(i=>i.properties&&i.properties._image===was.image)){added=null;renderSummary();}}catch(e){}});
     // The twelve thread colours offered on the store.
     const threads = [
       // Rainbow order (D, 2026-11-03): white, cream, then pink → red → ochre → yellow → jade → teal → ice → navy → purple, grey last.
@@ -1504,7 +1505,7 @@ SHADOW.innerHTML='<style>'+CSS+'</style>'+HTML;
     function thumbJpeg(){return cropJpeg(600,273,.86);}
     async function uploadSnapshot(id){const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),8000);try{const r=await fetch(UPLOAD_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:snapshotJpeg(),fileName:id+'.jpg',meta:uploadMeta()}),signal:ctl.signal});if(!r.ok)throw new Error(r.status);return true;}catch(e){console.error('Threadwork: snapshot upload failed',e);return false;}finally{clearTimeout(timer);}}
     const cartButton=$('download');
-    const setBusy=(on,btn=cartButton)=>{btn.disabled=on;btn.setAttribute('aria-busy',String(on));btn.innerHTML=on?'Adding to cart <span class="tw-spin" aria-hidden="true"></span>':(btn.dataset.idle||'Add to Cart');};
+    const setBusy=(on,btn=cartButton)=>{btn.disabled=on;btn.setAttribute('aria-busy',String(on));{const keep=on&&(btn.dataset.idle||'').match(/[$][0-9][0-9,.]*/);btn.innerHTML=on?'Adding to cart <span class="tw-spin" aria-hidden="true"></span>'+(keep?'<span hidden>'+keep[0]+'</span>':''):(btn.dataset.idle||'Add to Cart');}};
     async function addToCart(btn=cartButton,withEmbroidery=true){
       if(withEmbroidery&&!ready)return;
       const n=withEmbroidery?letters(state.text):0,text=state.text.trim();
@@ -1524,7 +1525,7 @@ SHADOW.innerHTML='<style>'+CSS+'</style>'+HTML;
         // Snapshot upload and cart add run side by side; the drawer opens once both are done, so the preview is in place.
         const body=new URLSearchParams();
         body.append('items[0][id]',variantId);body.append('items[0][quantity]',qty);
-        let uploaded=Promise.resolve(true);
+        let uploaded=Promise.resolve(true),justAdded=null;
         if(withEmbroidery){
           // The picture that started uploading at save is used when the design has not changed since; otherwise a new one is made here.
           const early=saved&&saved.id&&saved.text===text&&saved.font===state.font&&saved.thread===state.thread&&saved.fabric===state.fabric?saved:null;
@@ -1540,6 +1541,7 @@ SHADOW.innerHTML='<style>'+CSS+'</style>'+HTML;
           body.append('items[1][properties][_for]',title);body.append('items[1][properties][_link]',designLink);
           body.append('items[1][properties][Embroidery Text]',text);body.append('items[1][properties][Thread Color]',threads[state.thread].name);body.append('items[1][properties][Font]',fonts[state.font].name);
           body.append('items[1][properties][_image]',image);body.append('items[1][properties][_flow]',FLOW);
+          if(embed.mode==='product')justAdded={text,n,product:String(title).split(' - ')[0],font:fonts[state.font].name,family:fonts[state.font].family,thread:threads[state.thread].name,thumb:early&&early.thumb||thumbJpeg(),image};
         }
         const addUrl=(window.theme.urls&&window.theme.urls.cart_add?window.theme.urls.cart_add:'/cart/add')+'.js';
         const res=await fetch(addUrl,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body.toString()});
@@ -1548,14 +1550,14 @@ SHADOW.innerHTML='<style>'+CSS+'</style>'+HTML;
         try{await uploaded;await window.theme.cart.fetchTotals();await window.theme.cart.updateAllHtml(true);}catch(e){console.error('Threadwork: cart refresh after add failed',e);}
         closeModal();
         {const t=document.querySelector('[data-threadwork-open]');if(t)t.dataset.quiet='1';}
-        saved=null;renderSummary();announce('added',withEmbroidery?{letters:n,font:fonts[state.font].name,thread:threads[state.thread].name}:{letters:0});
+        if(justAdded)afterDrawer(justAdded,saved);else{saved=null;renderSummary();}announce('added',withEmbroidery?{letters:n,font:fonts[state.font].name,thread:threads[state.thread].name}:{letters:0});
         try{window.theme.drawer.open('right','cart-drawer',document.querySelector('[data-threadwork-open]')||btn);}catch(e){location.href='/cart';}
       }catch(e){console.error('Threadwork: add to cart failed',e);notify('Could not add to cart: '+(e&&e.message||'please try again'));}
       finally{setBusy(false,btn);}
     }
     // ---- Save embroidery → summary card on the product page (Option B) ----
     const summaryHost=()=>document.getElementById('threadwork-summary');
-    const SUMMARY_CSS='#threadwork-summary:empty{display:none}.tw-card{border:1px solid #dddcd3;border-radius:10px;padding:14px;display:grid;grid-template-columns:1fr auto;gap:12px 14px;align-items:center;background:#faf9f5;margin-bottom:12px;text-transform:none}.tw-thumb{grid-column:1/-1;width:100%;height:auto;aspect-ratio:800/360;border-radius:6px;object-fit:cover;display:block;cursor:pointer}.tw-thumb--loading{cursor:default;background:#e9e7e0;display:flex;align-items:center;justify-content:center}.tw-thumb--loading .tw-spin{margin:0;width:22px;height:22px;border-width:2.5px;border-color:rgba(0,0,0,.1);border-top-color:#8c9386}.tw-card--loading .tw-meta{color:#8c9386}.tw-add[disabled]{opacity:.55;cursor:default}.tw-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;font-size:13px;line-height:1.35;color:#5a6358}.tw-meta b{font-weight:600;color:#293d35;font-size:13px}.tw-meta strong{color:#222;font-weight:600}.tw-head{display:flex;flex-wrap:wrap;column-gap:6px;row-gap:2px;align-items:baseline}.tw-amt{margin-left:2px}.tw-links{grid-column:2;display:flex;flex-direction:column;gap:6px;align-items:flex-end;justify-content:center}.tw-links button{background:none;border:0;padding:0;font:inherit;font-size:12px;text-decoration:underline;text-underline-offset:3px;cursor:pointer;color:#293d35;min-height:0;line-height:1.4}.tw-links .tw-remove{color:#8c9386}.tw-add{width:100%;height:62px;border:0;border-radius:5px;background:#aa7a73;color:#fff;font:17px "Gopher Bold",Georgia,serif;text-transform:uppercase;letter-spacing:1px;cursor:pointer}.tw-add[disabled]{opacity:.7;cursor:default}.tw-spin{display:inline-block;width:15px;height:15px;margin-left:5px;vertical-align:-2px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:tw-spin .8s linear infinite}@keyframes tw-spin{to{transform:rotate(360deg)}}.tw-error{margin:8px 0 12px;text-align:center;font-size:12px;color:#9c2a2c;text-transform:none}[data-threadwork-open][hidden]{display:none!important}[data-threadwork-open]:not([hidden]){animation:tw-wiggle 30s ease-in-out 8s infinite;transform-origin:50% 50%}[data-threadwork-open][data-quiet]{animation:none!important}@keyframes tw-wiggle{0%,5%,100%{transform:none}1%{transform:rotate(-1.5deg) scale(1.015)}2%{transform:rotate(1.5deg) scale(1.015)}3%{transform:rotate(-.9deg) scale(1.008)}4%{transform:rotate(.45deg)}}.tw-add .tw-price{font-size:1.08em;line-height:1}.tw-add{margin-bottom:12px}.tw-hint{margin:6px 0 12px;text-align:center;font-size:11px;color:#8c9386;text-transform:none}';
+    const SUMMARY_CSS='#threadwork-summary:empty{display:none}.tw-card{border:1px solid #dddcd3;border-radius:10px;padding:14px;display:grid;grid-template-columns:1fr auto;gap:12px 14px;align-items:center;background:#faf9f5;margin-bottom:12px;text-transform:none}.tw-thumb{grid-column:1/-1;width:100%;height:auto;aspect-ratio:800/360;border-radius:6px;object-fit:cover;display:block;cursor:pointer}.tw-thumb--loading{cursor:default;background:#e9e7e0;display:flex;align-items:center;justify-content:center}.tw-thumb--loading .tw-spin{margin:0;width:22px;height:22px;border-width:2.5px;border-color:rgba(0,0,0,.1);border-top-color:#8c9386}.tw-card--loading .tw-meta{color:#8c9386}.tw-add[disabled]{opacity:.55;cursor:default}.tw-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;font-size:13px;line-height:1.35;color:#5a6358}.tw-meta b{font-weight:600;color:#293d35;font-size:13px}.tw-meta strong{color:#222;font-weight:600}.tw-head{display:flex;flex-wrap:wrap;column-gap:6px;row-gap:2px;align-items:baseline}.tw-amt{margin-left:2px}.tw-links{grid-column:2;display:flex;flex-direction:column;gap:6px;align-items:flex-end;justify-content:center}.tw-links button{background:none;border:0;padding:0;font:inherit;font-size:12px;text-decoration:underline;text-underline-offset:3px;cursor:pointer;color:#293d35;min-height:0;line-height:1.4}.tw-links .tw-remove{color:#8c9386}.tw-add{width:100%;height:62px;border:0;border-radius:5px;background:#aa7a73;color:#fff;font:17px "Gopher Bold",Georgia,serif;text-transform:uppercase;letter-spacing:1px;cursor:pointer}.tw-add[disabled]{opacity:.7;cursor:default}.tw-spin{display:inline-block;width:15px;height:15px;margin-left:5px;vertical-align:-2px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:tw-spin .8s linear infinite}@keyframes tw-spin{to{transform:rotate(360deg)}}.tw-error{margin:8px 0 12px;text-align:center;font-size:12px;color:#9c2a2c;text-transform:none}[data-threadwork-open][hidden]{display:none!important}[data-threadwork-open]:not([hidden]){animation:tw-wiggle 30s ease-in-out 8s infinite;transform-origin:50% 50%}[data-threadwork-open][data-quiet]{animation:none!important}@keyframes tw-wiggle{0%,5%,100%{transform:none}1%{transform:rotate(-1.5deg) scale(1.015)}2%{transform:rotate(1.5deg) scale(1.015)}3%{transform:rotate(-.9deg) scale(1.008)}4%{transform:rotate(.45deg)}}.tw-add .tw-price{font-size:1.08em;line-height:1}.tw-add{margin-bottom:12px}.tw-hint{margin:6px 0 12px;text-align:center;font-size:11px;color:#8c9386;text-transform:none}.tw-card--added .tw-thumb{cursor:default}.tw-card--added .tw-meta{grid-column:1/-1}.tw-tick{color:#6f8a6c;margin-left:2px}.tw-add.tw-checkout{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:#222;margin-bottom:10px}.tw-co-sub{font:12px "Sofia Pro",sans-serif;text-transform:none;letter-spacing:0;line-height:1.1}.tw-skip{display:block;margin:0 auto 12px;background:none;border:0;padding:4px 6px;font:14px "Sofia Pro",sans-serif;color:#293d35;text-decoration:underline;text-underline-offset:3px;text-transform:none;letter-spacing:0;cursor:pointer;min-height:0}.tw-skip[disabled]{opacity:.6;cursor:default}.tw-skip[hidden]{display:none}html.tw-is-added .product-page--block:has(.aub-coins){display:none!important}html.tw-is-added .tw-skip{margin-bottom:14px}';
     if(embed.mode==='product'){
       cartButton.textContent=FLOW==='direct'?'Add to Cart':'Save embroidery';cartButton.dataset.idle=cartButton.textContent;
       if(!document.getElementById('threadwork-summary-css')){const st=document.createElement('style');st.id='threadwork-summary-css';st.textContent=SUMMARY_CSS;document.head.append(st);}
@@ -1566,11 +1568,34 @@ SHADOW.innerHTML='<style>'+CSS+'</style>'+HTML;
     }
     function notify(msg){const host=summaryHost();if(!shell.hidden||!host){toast(msg);return;}let n=host.querySelector('.tw-error');if(!n){n=document.createElement('p');n.className='tw-error';host.append(n);}n.textContent=msg;}
     const escapeHtml=t=>t.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    // The "added" card waits for the cart drawer to close (d, 2026-11-30). If the item was taken out of the cart meanwhile, the saved card simply stays.
+    function afterDrawer(item,keep){
+      const apply=async()=>{if(saved!==keep)return;let inCart=true;try{const c=await (await fetch('/cart.js',{credentials:'same-origin'})).json();inCart=(c.items||[]).some(i=>i.properties&&i.properties._image===item.image);}catch(e){}if(saved!==keep)return;if(inCart){added=item;saved=null;renderSummary();}};
+      let tries=0;(function wait(){const el=document.querySelector('.drawer--instance[aria-expanded="true"]');if(el){const mo=new MutationObserver(()=>{if(el.getAttribute('aria-expanded')!=='true'){mo.disconnect();apply();}});mo.observe(el,{attributes:true,attributeFilter:['aria-expanded']});}else if(++tries<20)setTimeout(wait,100);else apply();})();
+    }
     function renderSummary(){
       const host=summaryHost();if(!host)return;
+      document.documentElement.classList.remove('tw-is-added');
       const trigger=document.querySelector('[data-threadwork-open]'),themeBtn=document.querySelector('.product-buy-buttons--root');
       // The theme's own button is only replaced when the studio can actually sell; otherwise it stays and sells the blanket alone.
       const sellable=canSell();if(themeBtn)themeBtn.style.display=sellable?'none':'';
+      // Just added to the cart (d, 2026-11-30): the design stays on the page with a clear "added" line and two ways to check out.
+      if(!saved&&added&&sellable){
+        const checkoutUrl=((window.Shopify&&window.Shopify.routes&&window.Shopify.routes.root)||'/')+'checkout';
+        // Route's controls live in the cart drawer; the open drawer's copy is preferred, any copy will do.
+        const routeEl=sel=>document.querySelector('.drawer--instance '+sel)||document.querySelector(sel);
+        const go=(sel,btn)=>{const r=routeEl(sel);btn.disabled=true;btn.setAttribute('aria-busy','true');setTimeout(()=>{btn.disabled=false;btn.removeAttribute('aria-busy');},8000);if(r)r.click();else location.href=checkoutUrl;};
+        host.innerHTML='<div class="tw-card tw-card--added"><img class="tw-thumb" alt="" src="'+added.thumb+'"><div class="tw-meta" role="status"><span class="tw-head"><b>'+escapeHtml(added.product)+' + Embroidery has been added to cart. <span class="tw-tick" aria-hidden="true">\u2713</span></b></span><span class="tw-what">'+added.n+(added.n===1?' letter':' letters')+' · '+escapeHtml(added.text)+' · '+escapeHtml(added.font)+' · '+escapeHtml(added.thread)+'</span></div></div>'+
+          '<button type="button" class="tw-add tw-checkout"><span class="tw-co-main">Checkout now</span><span class="tw-co-sub" hidden></span></button><button type="button" class="tw-skip">Checkout without package protection</button>';
+        host.querySelector('.tw-checkout').addEventListener('click',e=>go('[data-route-cloned-button]',e.currentTarget));
+        host.querySelector('.tw-skip').addEventListener('click',e=>go('[data-checkout-without-coverage-link]',e.currentTarget));
+        // The small line under "Checkout now" is Route's own ("+$3.95 Package Protection"), read from its button once it is there.
+        const was=added,sync=()=>{if(added!==was)return;const sub=host.querySelector('.tw-co-sub'),skip=host.querySelector('.tw-skip');if(!sub||!skip)return;const r=routeEl('[data-route-cloned-button] .route-premium'),t=r?r.textContent.replace(/\s+/g,' ').trim():'';sub.textContent=t;sub.hidden=!t;skip.hidden=!routeEl('[data-checkout-without-coverage-link]');};
+        sync();[400,1200,2500,5000,9000].forEach(ms=>setTimeout(sync,ms));
+        // The Cozy Coins line is hidden while this card shows (d, 2026-11-30); the class comes off on the next draw.
+        document.documentElement.classList.add('tw-is-added');
+        if(trigger)trigger.hidden=true;return;
+      }
       if(!saved){if(!sellable){host.innerHTML='';if(trigger)trigger.hidden=false;return;}host.innerHTML='<button type="button" class="tw-add" data-idle="Add to Cart">Add to Cart</button>';host.querySelector('.tw-add').addEventListener('click',e=>tryAdd(e.currentTarget,false));if(trigger)trigger.hidden=false;return;}
       const extra=embPrice(saved.n),base=parseInt(embed.price,10),total=isNaN(base)?null:base/100+extra;const totalLabel=total==null?'Add to cart with embroidery':'Add to cart · '+money(total).replace(/\.00$/,'');
       host.innerHTML='<div class="tw-card"><img class="tw-thumb" role="button" tabindex="0" aria-label="Modify embroidery" alt="" src="'+saved.thumb+'"><div class="tw-meta"><span class="tw-head"><b>Hand Embroidery</b><strong>'+wasNow(saved.n).replace(/[^>\s]+$/,m=>'+<span class="tw-amt">'+m+'</span>')+'</strong></span><span class="tw-what">'+saved.n+(saved.n===1?' letter':' letters')+' · '+escapeHtml(saved.text)+' · '+escapeHtml(fonts[saved.font].name)+' · '+escapeHtml(threads[saved.thread].name)+'</span></div><div class="tw-links"><button type="button" class="tw-modify">Modify</button><button type="button" class="tw-remove">Remove</button></div></div>'+
@@ -1587,7 +1612,7 @@ SHADOW.innerHTML='<style>'+CSS+'</style>'+HTML;
       const tf=fabrics[state.fabric];if(tf.texture&&!tf.pattern&&!tf.photoCanvas){ensureTexture(tf).then(()=>{drawCloth();saveEmbroidery();});return;}
       const han=hanLoad(state.text);if(han){han.then(saveEmbroidery);return;}
       clearTimeout(debounce);cancelAnimationFrame(raf);makeGeometry();renderArtwork();
-      saved={text:state.text.trim(),font:state.font,thread:state.thread,fabric:state.fabric,n,thumb:thumbJpeg()};
+      added=null;saved={text:state.text.trim(),font:state.font,thread:state.thread,fabric:state.fabric,n,thumb:thumbJpeg()};
       // The order picture starts uploading now, while the shopper looks at the card, so it is up before they can leave the page (d, 2026-11-30).
       saved.id=generateId();saved.up=uploadSnapshot(saved.id);
       saving=true;closeModal();saving=false;renderSummary();announce('saved',{letters:n});
